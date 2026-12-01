@@ -4,6 +4,9 @@ const groupcontroller = require('../controllers/groupcontroller');
 const votingController = require('../controllers/voting.controller');
 const taskController = require('../controllers/task.controller');
 const expenseController = require('../controllers/expense.controller');
+const { requireAuth } = require('../middleware/auth.middleware');
+
+router.use(requireAuth);
 
 // Group CRUD
 router.post('/', groupcontroller.createGroup);

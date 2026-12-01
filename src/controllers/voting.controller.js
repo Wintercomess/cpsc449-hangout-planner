@@ -9,7 +9,7 @@ async function getFormattedIdeas(groupId) {
 // POST /api/groups/:id/ideas
 async function createIdea(req, res) {
   const { id: groupId } = req.params;
-  const { category, value, userId } = req.body || {};
+  const { category, value } = req.body || {};
 
   if (!category || !value?.trim()) {
     return res.status(400).json({ success: false, error: 'category and value are required' });
@@ -19,7 +19,7 @@ async function createIdea(req, res) {
     group: groupId,
     category,
     value: value.trim(),
-    proposedBy: req.user?._id || userId,
+    proposedBy: req.user.userId,
   });
 
   const ideas = await getFormattedIdeas(groupId);
@@ -37,11 +37,11 @@ async function getIdeas(req, res) {
 // POST /api/groups/:id/vote
 async function castVote(req, res) {
   const { id: groupId } = req.params;
-  const { ideaId, userId } = req.body || {};
-  const voterId = req.user?._id || userId;
+  const { ideaId } = req.body || {};
+  const voterId = req.user.userId;
 
-  if (!ideaId || !voterId) {
-    return res.status(400).json({ success: false, error: 'ideaId and userId are required' });
+  if (!ideaId) {
+    return res.status(400).json({ success: false, error: 'ideaId is required' });
   }
 
   const targetIdea = await Idea.findOne({ _id: ideaId, group: groupId });

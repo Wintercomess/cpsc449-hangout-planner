@@ -2,33 +2,33 @@ const mongoose = require('mongoose');
 const Group = require('../models/Group');
 const { emitToGroup } = require('../socket');
 
+require('../models/User');
+
 // POST /api/groups
 async function createGroup(req, res) {
-  const { name, description, userId } = req.body || {};
+  const { name, description } = req.body || {};
+  const userId = req.user.userId;
 
-  if (!name || !name.trim()) {
+  if (!name?.trim()) {
     return res.status(400).json({ success: false, error: 'Group name is required' });
   }
 
-  const creatorId = req.user?._id || userId;
-
-  const newGroup = new Group({
+  const group = await Group.create({
     name: name.trim(),
     description: description?.trim() || '',
-    createdBy: creatorId,
-    ...(creatorId ? { members: [{ user: creatorId, role: 'owner' }] } : {}),
+    createdBy: userId,
+    members: [{ user: userId, role: 'owner' }],
   });
 
-  await newGroup.save();
-  res.status(201).json({ success: true, data: newGroup });
+  res.status(201).json({ success: true, data: group });
 }
 
 // GET /api/groups
 async function getAllGroups(req, res) {
   const groups = await Group.find()
-    // .populate('createdBy', 'username email')
-    // .populate('members.user', 'username email')
-    // .sort({ createdAt: -1 });
+    .populate('createdBy', 'name email')
+    .populate('members.user', 'name email')
+    .sort({ createdAt: -1 });
 
   res.status(200).json({ success: true, data: groups });
 }
@@ -40,8 +40,8 @@ async function getGroupById(req, res) {
   }
 
   const group = await Group.findById(req.params.id)
-    // .populate('createdBy', 'username email')
-    // .populate('members.user', 'username email');
+    .populate('createdBy', 'name email')
+    .populate('members.user', 'name email');
 
   if (!group) {
     return res.status(404).json({ success: false, error: 'Group not found' });
@@ -65,8 +65,8 @@ async function updateGroup(req, res) {
     new: true,
     runValidators: true,
   })
-    // .populate('createdBy', 'username email')
-    // .populate('members.user', 'username email');
+    .populate('createdBy', 'name email')
+    .populate('members.user', 'name email');
 
   if (!group) {
     return res.status(404).json({ success: false, error: 'Group not found' });
