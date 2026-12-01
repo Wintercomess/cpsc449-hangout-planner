@@ -1,24 +1,47 @@
+const mongoose = require('mongoose');
 const Group = require('../models/Group');
+const { emitToGroup } = require('../socket');
 
-// POST /groups
+require('../models/User');
+
+// POST /api/groups
 async function createGroup(req, res) {
-  const { name, description, userId } = req.body;
+  const { name, description } = req.body || {};
+  const userId = req.user.userId;
 
-  const newGroup = new Group({
-    name,
-    description,
+  if (!name?.trim()) {
+    return res.status(400).json({ success: false, error: 'Group name is required' });
+  }
+
+  const group = await Group.create({
+    name: name.trim(),
+    description: description?.trim() || '',
     createdBy: userId,
+    members: [{ user: userId, role: 'owner' }],
   });
 
-  await newGroup.save(); 
-  res.status(201).json({ success: true, data: newGroup });
+  res.status(201).json({ success: true, data: group });
 }
 
-// GET /groups/:id
+// GET /api/groups
+async function getAllGroups(req, res) {
+  const groups = await Group.find()
+    .populate('createdBy', 'name email')
+    .populate('members.user', 'name email')
+    .sort({ createdAt: -1 });
+
+  res.status(200).json({ success: true, data: groups });
+}
+
+// GET /api/groups/:id
 async function getGroupById(req, res) {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(400).json({ success: false, error: 'Invalid group ID' });
+  }
+
   const group = await Group.findById(req.params.id)
-    .populate('createdBy', 'username email')
-    .populate('members.user', 'username email');
+    .populate('createdBy', 'name email')
+    .populate('members.user', 'name email');
 
   if (!group) {
     return res.status(404).json({ success: false, error: 'Group not found' });
@@ -27,7 +50,54 @@ async function getGroupById(req, res) {
   res.status(200).json({ success: true, data: group });
 }
 
-module.exports = { 
-  createGroup, 
-  getGroupById 
+// PATCH /api/groups/:id
+async function updateGroup(req, res) {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(400).json({ success: false, error: 'Invalid group ID' });
+  }
+
+  const { name, description } = req.body || {};
+  const updates = {};
+  if (name !== undefined) updates.name = name.trim();
+  if (description !== undefined) updates.description = description.trim();
+
+  const group = await Group.findByIdAndUpdate(req.params.id, updates, {
+    new: true,
+    runValidators: true,
+  })
+    .populate('createdBy', 'name email')
+    .populate('members.user', 'name email');
+
+  if (!group) {
+    return res.status(404).json({ success: false, error: 'Group not found' });
+  }
+
+  emitToGroup(group._id.toString(), 'group:updated', group);
+
+  res.status(200).json({ success: true, data: group });
+}
+
+// DELETE /api/groups/:id
+async function deleteGroup(req, res) {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(400).json({ success: false, error: 'Invalid group ID' });
+  }
+
+  const group = await Group.findByIdAndDelete(req.params.id);
+
+  if (!group) {
+    return res.status(404).json({ success: false, error: 'Group not found' });
+  }
+
+  emitToGroup(group._id.toString(), 'group:deleted', { id: group._id });
+
+  res.status(200).json({ success: true, message: 'Group deleted successfully' });
+}
+
+module.exports = {
+  createGroup,
+  getAllGroups,
+  getGroupById,
+  updateGroup,
+  deleteGroup,
 };
