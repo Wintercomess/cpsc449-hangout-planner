@@ -23,9 +23,9 @@ async function createGroup(req, res) {
   res.status(201).json({ success: true, data: group });
 }
 
-// GET /api/groups
+// GET /api/groups  -> only the groups the logged-in user is in
 async function getAllGroups(req, res) {
-  const groups = await Group.find()
+  const groups = await Group.find({ 'members.user': req.user.userId })
     .populate('createdBy', 'name email')
     .populate('members.user', 'name email')
     .sort({ createdAt: -1 });
