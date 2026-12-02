@@ -60,6 +60,10 @@ const groupSchema = new mongoose.Schema(
       type: [memberSchema],
       default: [],
     },
+    itinerary: {
+    type: mongoose.Schema.Types.Mixed,
+    default: null,
+    },
   },
   { timestamps: true }
 );

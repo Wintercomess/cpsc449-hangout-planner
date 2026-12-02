@@ -68,56 +68,158 @@
   <script src="js/mock-data.js"></script>
   <script src="js/common.js"></script>
   <script>
-    const me = MOCK.currentUser._id;
+    const token = localStorage.getItem('token');
+    const savedUser = JSON.parse(localStorage.getItem('user') || 'null');
+    const me = savedUser?._id || savedUser?.id || savedUser?.userId || MOCK.currentUser._id;
 
-    function renderGroups() {
+    // Show real logged-in name in navbar and clear session on sign out
+    if (savedUser?.name) {
+      document.getElementById('nav-user-name').textContent = savedUser.name;
+    }
+    document.querySelector('.nav-user a[href="index.html"]')?.addEventListener('click', () => {
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+    });
+
+    function getMyRole(group) {
+      const member = (group.members || []).find((m) => {
+        const uid = typeof m.user === 'object' ? m.user?._id : m.user;
+        return String(uid) === String(me);
+      });
+      return member?.role || 'member';
+    }
+
+    function renderGroups(groups) {
       const list = document.getElementById('group-list');
-      list.innerHTML = MOCK.groups
+      if (!groups.length) {
+        list.innerHTML = '<div class="card empty">No groups yet. Create one or join with a code!</div>';
+        return;
+      }
+
+      list.innerHTML = groups
         .map((g) => {
-          const myRole = g.members.find((m) => m.user === me).role;
-          const open = g.hangouts.filter((h) => h.status === 'voting').length;
+          const myRole = getMyRole(g);
+          const membersCount = (g.members || []).length;
+          const open = (g.hangouts || []).filter((h) => h.status === 'voting').length;
+          const voteText = g.hangouts ? ` · ${open} open vote${open === 1 ? '' : 's'}` : '';
           return `
-            <a class="card" href="group.html?id=${g._id}">
+            <a class="card" href="group.html?id=${encodeURIComponent(g._id)}">
               <div class="card-header">
                 <h2>${escapeHtml(g.name)}</h2>
                 ${roleBadge(myRole)}
               </div>
               <p class="muted small">${escapeHtml(g.description || 'No description')}</p>
               <p class="small" style="margin-bottom:0">
-                ${g.members.length} members · ${open} open vote${open === 1 ? '' : 's'}
+                ${membersCount} member${membersCount === 1 ? '' : 's'}${voteText}
               </p>
             </a>`;
         })
         .join('');
     }
 
-    // Mockup only: adds to the in-memory list, nothing is saved
-    document.getElementById('create-form').addEventListener('submit', (e) => {
+    async function loadGroups() {
+      if (!token) {
+        renderGroups(MOCK.groups);
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/groups', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.status === 401) {
+          localStorage.removeItem('token');
+          location.href = 'index.html';
+          return;
+        }
+        const payload = await res.json();
+        const groups = Array.isArray(payload) ? payload : payload.data || payload.groups || [];
+        renderGroups(groups);
+      } catch (err) {
+        console.warn('Could not load groups from API, falling back to mock:', err);
+        renderGroups(MOCK.groups);
+      }
+    }
+
+    // Create group
+    document.getElementById('create-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      MOCK.groups.push({
-        _id: 'g' + Date.now(),
-        name: document.getElementById('group-name').value,
-        description: document.getElementById('group-desc').value,
-        inviteCode: 'NEW00000',
-        members: [{ user: me, role: 'owner' }],
-        hangouts: [],
-        tasks: [],
-        expenses: [],
-      });
-      e.target.reset();
-      closeModal('create-modal');
-      renderGroups();
-      showToast('Group created (mock — not saved)');
+      const name = document.getElementById('group-name').value.trim();
+      const description = document.getElementById('group-desc').value.trim();
+
+      if (!token) {
+        MOCK.groups.push({
+          _id: 'g' + Date.now(),
+          name,
+          description,
+          inviteCode: 'NEW00000',
+          members: [{ user: me, role: 'owner' }],
+          hangouts: [],
+          tasks: [],
+          expenses: [],
+        });
+        e.target.reset();
+        closeModal('create-modal');
+        renderGroups(MOCK.groups);
+        showToast('Group created (mock — not saved)');
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/groups', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ name, description }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || data.message || 'Failed to create group');
+
+        e.target.reset();
+        closeModal('create-modal');
+        showToast('Group created');
+        await loadGroups();
+      } catch (err) {
+        showToast(err.message);
+      }
     });
 
-    document.getElementById('join-form').addEventListener('submit', (e) => {
+    // Join group with invite code
+    document.getElementById('join-form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      e.target.reset();
-      closeModal('join-modal');
-      showToast('Join request sent (mock)');
+      const inviteCode = document.getElementById('invite-code').value.trim().toUpperCase();
+
+      if (!token) {
+        e.target.reset();
+        closeModal('join-modal');
+        showToast('Join request sent (mock)');
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/groups/join', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ inviteCode }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || data.message || 'Failed to join group');
+
+        e.target.reset();
+        closeModal('join-modal');
+        showToast('Joined group');
+        await loadGroups();
+      } catch (err) {
+        showToast(err.message);
+      }
     });
 
-    renderGroups();
+    loadGroups();
   </script>
 </body>
 </html>

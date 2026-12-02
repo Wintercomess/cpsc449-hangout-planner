@@ -1,4 +1,3 @@
-// src/controllers/itinerary.controller.js
 const { generateGroupItinerary } = require('../services/itinerary.service');
 
 async function createItinerary(req, res) {
@@ -18,13 +17,18 @@ async function createItinerary(req, res) {
   };
 
   const result = await generateGroupItinerary({
-    group, // <-- change from group: req.group
+    group,
     destination: destination.trim(),
     date,
     preferences,
     locations,
     guideSummary,
   });
+
+  if (req.group && result.itinerary) {
+    req.group.itinerary = result.itinerary;
+    await req.group.save();
+  }
 
   res.status(201).json({
     groupId: group._id,
