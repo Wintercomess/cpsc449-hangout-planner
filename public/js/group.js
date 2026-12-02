@@ -8,6 +8,38 @@ const myRole = (group.members.find((m) => m.user === me) || {}).role || 'member'
 const canOrganize = myRole === 'owner' || myRole === 'organizer';
 
 // ---------- Header ----------
+// Load real group details from MongoDB if logged in
+(async function loadRealGroup() {
+  const token = localStorage.getItem('token');
+  if (!token || !groupId) return;
+
+  try {
+    const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return;
+
+    const payload = await res.json();
+    const realGroup = payload.data || payload.group || payload;
+    if (!realGroup?.name) return;
+
+    group.name = realGroup.name;
+    group.description = realGroup.description || '';
+    group.inviteCode = realGroup.inviteCode || '';
+
+    document.title = `${group.name} · Hangout Planner`;
+    document.getElementById('group-name').textContent = group.name;
+    document.getElementById('group-desc').textContent = group.description;
+    document.getElementById('group-code').textContent = group.inviteCode;
+
+    if (realGroup.itinerary) {
+      renderItinerary(realGroup.itinerary);
+    }
+  } catch (err) {
+    console.warn('Could not load group from API, using mock:', err);
+  }
+})();
+
 document.title = `${group.name} · Hangout Planner`;
 document.getElementById('group-name').textContent = group.name;
 document.getElementById('group-desc').textContent = group.description || '';
@@ -327,3 +359,94 @@ renderHangouts();
 renderTasks();
 renderExpenses();
 renderMembers();
+
+function renderItinerary(itinerary) {
+  const output = document.getElementById('itinerary-output');
+  if (!output || !itinerary) return;
+
+  const scheduleHtml = (itinerary.schedule || [])
+    .map(
+      (item) => `
+      <li>
+        <strong>${escapeHtml(item.time)}</strong> — ${escapeHtml(item.activity)}
+        <span class="muted small">(${escapeHtml(item.location)})</span>
+        ${item.notes ? `<div class="muted small">${escapeHtml(item.notes)}</div>` : ''}
+      </li>`
+    )
+    .join('');
+
+  const tipsHtml = (itinerary.tips || [])
+    .map((tip) => `<li>${escapeHtml(tip)}</li>`)
+    .join('');
+
+  output.innerHTML = `
+    <h4>${escapeHtml(itinerary.title)}</h4>
+    <p>${escapeHtml(itinerary.summary)}</p>
+    <ul>${scheduleHtml}</ul>
+    ${tipsHtml ? `<h5>Tips</h5><ul>${tipsHtml}</ul>` : ''}
+  `;
+}
+
+// ---------- AI Itinerary ----------
+document.getElementById('itinerary-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById('itin-submit');
+  const output = document.getElementById('itinerary-output');
+
+  const destination = document.getElementById('itin-destination').value.trim();
+  const date = document.getElementById('itin-date').value.trim();
+  const preferences = document.getElementById('itin-prefs').value.trim();
+  const token = localStorage.getItem('token'); // adjust key if your auth uses a different name
+
+  btn.disabled = true;
+  btn.textContent = 'Generating...';
+  output.innerHTML = '<p class="muted small">Asking Gemini for a plan...</p>';
+
+  try {
+    const res = await fetch(`/api/itineraries/groups/${encodeURIComponent(groupId)}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        destination,
+        date,
+        preferences,
+        groupName: group.name,
+      }),
+    });
+
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || data.message || 'Failed to generate itinerary');
+
+    const { itinerary } = data;
+    const scheduleHtml = (itinerary.schedule || [])
+      .map(
+        (item) => `
+        <li>
+          <strong>${escapeHtml(item.time)}</strong> — ${escapeHtml(item.activity)}
+          <span class="muted small">(${escapeHtml(item.location)})</span>
+          ${item.notes ? `<div class="muted small">${escapeHtml(item.notes)}</div>` : ''}
+        </li>`
+      )
+      .join('');
+
+    const tipsHtml = (itinerary.tips || [])
+      .map((tip) => `<li>${escapeHtml(tip)}</li>`)
+      .join('');
+
+    output.innerHTML = `
+      <h4>${escapeHtml(itinerary.title)}</h4>
+      <p>${escapeHtml(itinerary.summary)}</p>
+      <ul>${scheduleHtml}</ul>
+      ${tipsHtml ? `<h5>Tips</h5><ul>${tipsHtml}</ul>` : ''}
+    `;
+    showToast('Itinerary generated');
+  } catch (err) {
+    output.innerHTML = `<p style="color:red">${escapeHtml(err.message)}</p>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Generate Itinerary';
+  }
+});

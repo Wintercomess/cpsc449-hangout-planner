@@ -17,6 +17,8 @@
         <button class="tab" data-tab="register">Create account</button>
       </div>
 
+      <p id="auth-error" class="small" style="color:red;text-align:center;margin-top:12px" hidden></p>
+
       <!-- Sign in (mockup: any input goes straight to the dashboard) -->
       <form class="tab-panel" id="login" action="groups.html">
         <div class="field">
@@ -53,11 +55,75 @@
   </main>
 
   <script>
+    const errorEl = document.getElementById('auth-error');
+
+    function showError(msg) {
+      errorEl.textContent = msg;
+      errorEl.hidden = false;
+    }
+
+    function clearError() {
+      errorEl.textContent = '';
+      errorEl.hidden = true;
+    }
+
     document.querySelectorAll('.tab').forEach((tab) => {
       tab.addEventListener('click', () => {
+        clearError();
         document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t === tab));
         document.querySelectorAll('.tab-panel').forEach((p) => (p.hidden = p.id !== tab.dataset.tab));
       });
+    });
+
+    async function handleAuth(endpoint, payload) {
+      clearError();
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || data.message || 'Authentication failed');
+      return data;
+    }
+
+    // Sign in
+    document.getElementById('login').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const data = await handleAuth('/api/auth/login', {
+          email: document.getElementById('login-email').value.trim(),
+          password: document.getElementById('login-password').value,
+        });
+        localStorage.setItem('token', data.token);
+        if (data.user) localStorage.setItem('user', JSON.stringify(data.user));
+        location.href = 'groups.html';
+      } catch (err) {
+        showError(err.message);
+      }
+    });
+
+    // Register
+    document.getElementById('register').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = document.getElementById('reg-name').value.trim();
+      const email = document.getElementById('reg-email').value.trim();
+      const password = document.getElementById('reg-password').value;
+
+      try {
+        let data = await handleAuth('/api/auth/register', { name, email, password });
+
+        // If /register doesn't return a token directly, log in right away
+        if (!data.token) {
+          data = await handleAuth('/api/auth/login', { email, password });
+        }
+
+        localStorage.setItem('token', data.token);
+        if (data.user) localStorage.setItem('user', JSON.stringify(data.user));
+        location.href = 'groups.html';
+      } catch (err) {
+        showError(err.message);
+      }
     });
   </script>
 </body>
