@@ -1,4 +1,3 @@
-// src/services/itinerary.service.js
 async function generateGroupItinerary({ group, destination, date, preferences, locations, guideSummary }) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {

@@ -9,7 +9,7 @@ async function getFormattedIdeas(groupId) {
 // POST /api/groups/:id/ideas
 async function createIdea(req, res) {
   const { id: groupId } = req.params;
-  const { category, value } = req.body || {};
+  const { category, value, hangoutTitle } = req.body || {};
 
   if (!category || !value?.trim()) {
     return res.status(400).json({ success: false, error: 'category and value are required' });
@@ -17,6 +17,7 @@ async function createIdea(req, res) {
 
   const idea = await Idea.create({
     group: groupId,
+    hangoutTitle: hangoutTitle?.trim() || 'Group Plan',
     category,
     value: value.trim(),
     proposedBy: req.user.userId,
@@ -35,6 +36,7 @@ async function getIdeas(req, res) {
 }
 
 // POST /api/groups/:id/vote
+// POST /api/groups/:id/vote
 async function castVote(req, res) {
   const { id: groupId } = req.params;
   const { ideaId } = req.body || {};
@@ -49,14 +51,22 @@ async function castVote(req, res) {
     return res.status(404).json({ success: false, error: 'Idea not found' });
   }
 
-  // Remove voter's previous vote in the same category so they can switch votes cleanly
+  const alreadyVoted = targetIdea.votes.some((v) => String(v) === String(voterId));
+
+  // Clear previous vote in the same hangout and category (enforces 1 vote per category)
   await Idea.updateMany(
-    { group: groupId, category: targetIdea.category },
+    {
+      group: groupId,
+      hangoutTitle: targetIdea.hangoutTitle,
+      category: targetIdea.category,
+    },
     { $pull: { votes: voterId } }
   );
 
-  // Add vote to the selected idea
-  await Idea.findByIdAndUpdate(ideaId, { $addToSet: { votes: voterId } });
+  // Only add the vote if they weren't already voting for this option (otherwise it stays unvoted)
+  if (!alreadyVoted) {
+    await Idea.findByIdAndUpdate(ideaId, { $addToSet: { votes: voterId } });
+  }
 
   const ideas = await getFormattedIdeas(groupId);
   emitToGroup(groupId, 'votes:updated', ideas);
@@ -67,7 +77,12 @@ async function castVote(req, res) {
 // POST /api/groups/:id/finalize
 async function finalizePlan(req, res) {
   const { id: groupId } = req.params;
-  const ideas = await Idea.find({ group: groupId });
+  const { hangoutTitle } = req.body || {};
+
+  const filter = { group: groupId };
+  if (hangoutTitle) filter.hangoutTitle = hangoutTitle;
+
+  const ideas = await Idea.find(filter);
 
   const winners = {};
   for (const category of ['location', 'date', 'time']) {
@@ -79,7 +94,7 @@ async function finalizePlan(req, res) {
   }
 
   const winnerIds = Object.values(winners).map((w) => w._id);
-  await Idea.updateMany({ group: groupId }, { isFinalized: false });
+  await Idea.updateMany(filter, { isFinalized: false });
   await Idea.updateMany({ _id: { $in: winnerIds } }, { isFinalized: true });
 
   emitToGroup(groupId, 'plan:finalized', winners);

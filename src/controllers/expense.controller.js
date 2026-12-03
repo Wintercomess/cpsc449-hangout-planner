@@ -18,7 +18,7 @@ async function getExpensesSummary(groupId) {
 // POST /api/groups/:id/expenses
 async function createExpense(req, res) {
   const { id: groupId } = req.params;
-  const { title, amount } = req.body || {};
+  const { title, amount, paidBy } = req.body || {};
 
   if (!title?.trim() || amount === undefined || Number(amount) < 0) {
     return res.status(400).json({ success: false, error: 'Valid title and amount are required' });
@@ -28,7 +28,7 @@ async function createExpense(req, res) {
     group: groupId,
     title: title.trim(),
     amount: Number(amount),
-    paidBy: req.user.userId, // the logged-in user (from the JWT)
+    paidBy: paidBy || req.user.userId,
   });
 
   const summary = await getExpensesSummary(groupId);
