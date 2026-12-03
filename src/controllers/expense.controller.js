@@ -18,11 +18,7 @@ async function getExpensesSummary(groupId) {
 // POST /api/groups/:id/expenses
 async function createExpense(req, res) {
   const { id: groupId } = req.params;
-<<<<<<< Updated upstream
-  const { title, amount, userId } = req.body || {};
-=======
   const { title, amount, paidBy } = req.body || {};
->>>>>>> Stashed changes
 
   if (!title?.trim() || amount === undefined || Number(amount) < 0) {
     return res.status(400).json({ success: false, error: 'Valid title and amount are required' });
@@ -32,11 +28,7 @@ async function createExpense(req, res) {
     group: groupId,
     title: title.trim(),
     amount: Number(amount),
-<<<<<<< Updated upstream
-    paidBy: req.user?._id || userId,
-=======
     paidBy: paidBy || req.user.userId,
->>>>>>> Stashed changes
   });
 
   const summary = await getExpensesSummary(groupId);
