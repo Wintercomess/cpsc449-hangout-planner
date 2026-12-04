@@ -102,4 +102,20 @@ async function finalizePlan(req, res) {
   res.status(200).json({ success: true, data: winners });
 }
 
-module.exports = { createIdea, getIdeas, castVote, finalizePlan };
+// DELETE /api/groups/:id/hangouts/:title  (owner or organizer)
+// A hangout is all the date/place options that share the same hangoutTitle
+async function deleteHangout(req, res) {
+  const { id: groupId, title } = req.params;
+
+  const result = await Idea.deleteMany({ group: groupId, hangoutTitle: title });
+  if (result.deletedCount === 0) {
+    return res.status(404).json({ success: false, error: 'Hangout not found' });
+  }
+
+  const ideas = await getFormattedIdeas(groupId);
+  emitToGroup(groupId, 'votes:updated', ideas);
+
+  res.status(200).json({ success: true, message: 'Hangout deleted' });
+}
+
+module.exports = { createIdea, getIdeas, castVote, finalizePlan, deleteHangout };

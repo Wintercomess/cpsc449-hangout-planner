@@ -30,6 +30,7 @@ router.post('/:id/ideas', anyMember, votingController.createIdea);
 router.get('/:id/ideas', anyMember, votingController.getIdeas);
 router.post('/:id/vote', anyMember, votingController.castVote);
 router.post('/:id/finalize', organizers, votingController.finalizePlan);
+router.delete('/:id/hangouts/:title', organizers, votingController.deleteHangout);
 
 // Tasks
 router.post('/:id/tasks', organizers, taskController.createTask);

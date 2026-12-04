@@ -398,6 +398,13 @@ function topOption(options) {
   );
 }
 
+// Organizers and owners can delete a whole hangout (all its options and votes)
+function deleteHangoutBtn(h) {
+  return canOrganize
+    ? `<button class="btn btn-sm" style="color:var(--danger);margin-right:8px" data-delete-hangout="${h._id}">Delete</button>`
+    : "";
+}
+
 function renderHangouts() {
   const list = document.getElementById("hangout-list");
   if (!group.hangouts.length) {
@@ -409,14 +416,14 @@ function renderHangouts() {
       if (h.status === "finalized") {
         return `
           <div class="card">
-            <div class="card-header"><h3>${escapeHtml(h.title)}</h3><span class="badge badge-finalized">Finalized</span></div>
+            <div class="card-header"><h3>${escapeHtml(h.title)}</h3><span>${deleteHangoutBtn(h)}<span class="badge badge-finalized">Finalized</span></span></div>
             <p style="margin:0">📅 ${escapeHtml(h.finalDate)}</p>
-            <p style="margin:0">📍 ${escapeHtml(h.finalPlace)}</p>
+            <p style="margin:0">📍 ${escapeHtml(h.finalPlace)}${h.finalPlace !== "TBD" ? ` <a href="${mapsUrl(h.finalPlace)}" target="_blank" rel="noopener" class="small">Open in Google Maps</a>` : ""}</p>
           </div>`;
       }
       return `
         <div class="card">
-          <div class="card-header"><h3>${escapeHtml(h.title)}</h3><span class="badge badge-voting">Voting</span></div>
+          <div class="card-header"><h3>${escapeHtml(h.title)}</h3><span>${deleteHangoutBtn(h)}<span class="badge badge-voting">Voting</span></span></div>
           <div class="vote-grid">
             <div><div class="muted small">When?</div>${voteOptionsHtml(h, "dateOptions")}</div>
             <div><div class="muted small">Where?</div>${voteOptionsHtml(h, "placeOptions")}</div>
@@ -428,6 +435,29 @@ function renderHangouts() {
 }
 
 document.getElementById("hangout-list").addEventListener("click", async (e) => {
+  const delBtn = e.target.closest("[data-delete-hangout]");
+  if (!delBtn) return;
+  const h = group.hangouts.find((x) => x._id === delBtn.dataset.deleteHangout);
+  const token = localStorage.getItem("token");
+  if (!h || !token) return;
+  if (!confirm(`Delete "${h.title}" and all its votes?`)) return;
+
+  try {
+    const res = await fetch(
+      `/api/groups/${encodeURIComponent(groupId)}/hangouts/${encodeURIComponent(h.title)}`,
+      { method: "DELETE", headers: { Authorization: `Bearer ${token}` } },
+    );
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Failed to delete hangout");
+    showToast("Hangout deleted");
+    await loadRealIdeas();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+document.getElementById("hangout-list").addEventListener("click", async (e) => {
+  if (e.target.closest("[data-delete-hangout]")) return;
   const token = localStorage.getItem("token");
 
   const option = e.target.closest(".vote-option");
@@ -1286,6 +1316,15 @@ document
 // Clicking a result adds its full address as a new line in "Place options".
 let placeResults = [];
 
+// Short label for a search result: "Main Beach Park, Laguna Beach, California"
+// (drops the county, zip code and country that LocationIQ includes)
+function placeLabel(p) {
+  const a = p.address || {};
+  const parts = [p.display_place || a.name, a.city || a.town || a.village, a.state || a.country];
+  const unique = parts.filter((x, i) => x && parts.indexOf(x) === i);
+  return unique.length ? unique.join(", ") : p.display_name;
+}
+
 // The user's location (asked once, only when they first search). Used so nearby
 // places are listed first. If they say no, we just search the whole world.
 let myLocation;
@@ -1344,7 +1383,8 @@ document.getElementById("place-results").addEventListener("click", (e) => {
 
   const textarea = document.getElementById("hangout-places");
   const current = textarea.value.trim();
-  textarea.value = current ? `${current}\n${place.display_name}` : place.display_name;
+  const label = placeLabel(place);
+  textarea.value = current ? `${current}\n${label}` : label;
   document.getElementById("place-results").innerHTML = "";
   document.getElementById("place-search").value = "";
 });
