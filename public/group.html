@@ -169,6 +169,15 @@
         <label for="hangout-places">Place options <span class="muted">(one per line)</span></label>
         <textarea id="hangout-places" rows="3" placeholder="AMC Fullerton 20&#10;Someone's apartment" required></textarea>
       </div>
+      <!-- Place search (LocationIQ): click a result to add it to the place options -->
+      <div class="field">
+        <label for="place-search">Search for a place <span class="muted">(optional)</span></label>
+        <div class="place-search-row">
+          <input id="place-search" placeholder="e.g. Huntington Beach Pier">
+          <button type="button" class="btn btn-sm" id="place-search-btn">Search</button>
+        </div>
+        <ul class="place-results" id="place-results"></ul>
+      </div>
       <button class="btn btn-primary btn-block" style="margin-top:16px">Start voting</button>
     </form>
   </div>

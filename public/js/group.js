@@ -365,6 +365,11 @@ async function loadRealIdeas() {
   }
 }
 
+// Google Maps link that searches for a place by its name or address
+function mapsUrl(place) {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`;
+}
+
 function voteOptionsHtml(hangout, kind) {
   const options = hangout[kind] || [];
   if (!options.length) return '<div class="muted small">No options yet.</div>';
@@ -373,12 +378,15 @@ function voteOptionsHtml(hangout, kind) {
     .map((o) => {
       const voted = o.votes.includes(String(me));
       const pct = Math.round((o.votes.length / total) * 100);
-      return `
+      const button = `
         <button class="vote-option ${voted ? "voted" : ""}" data-hangout="${hangout._id}" data-kind="${kind}" data-option="${o._id}">
           <span class="bar" style="width:${pct}%"></span>
           <span class="label">${escapeHtml(o.label)}</span>
           <span class="muted small">${o.votes.length} vote${o.votes.length === 1 ? "" : "s"}</span>
         </button>`;
+      if (kind !== "placeOptions") return button;
+      // Places get a pin that opens the place in Google Maps (new tab)
+      return `<div class="vote-row">${button}<a class="map-link" href="${mapsUrl(o.label)}" target="_blank" rel="noopener" title="Open in Google Maps">📍</a></div>`;
     })
     .join("");
 }
@@ -1272,3 +1280,71 @@ document
     setTimeout(() => (location.href = "groups.html"), 1500);
   });
 })();
+
+// ---------- Place search (LocationIQ) ----------
+// Calls our backend (GET /api/location/search), which calls LocationIQ Autocomplete.
+// Clicking a result adds its full address as a new line in "Place options".
+let placeResults = [];
+
+// The user's location (asked once, only when they first search). Used so nearby
+// places are listed first. If they say no, we just search the whole world.
+let myLocation;
+function getMyLocation() {
+  if (myLocation !== undefined) return Promise.resolve(myLocation);
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) return resolve((myLocation = null));
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve((myLocation = { lat: pos.coords.latitude, lon: pos.coords.longitude })),
+      () => resolve((myLocation = null)),
+      { timeout: 8000, maximumAge: 10 * 60 * 1000 },
+    );
+  });
+}
+
+async function searchPlaces() {
+  const q = document.getElementById("place-search").value.trim();
+  const list = document.getElementById("place-results");
+  const token = localStorage.getItem("token");
+  if (!q || !token) return;
+
+  list.innerHTML = '<li class="muted small">Searching...</li>';
+  try {
+    const loc = await getMyLocation();
+    const near = loc ? `&lat=${loc.lat}&lon=${loc.lon}` : "";
+    const res = await fetch(`/api/location/search?q=${encodeURIComponent(q)}${near}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await res.json();
+    placeResults = res.ok ? (data.data || []).slice(0, 5) : [];
+    list.innerHTML = placeResults.length
+      ? placeResults
+          .map((p, i) => `<li><button type="button" data-place="${i}">${escapeHtml(p.display_name)}</button></li>`)
+          .join("")
+      : '<li class="muted small">No places found</li>';
+  } catch (err) {
+    list.innerHTML = '<li class="muted small">Search failed, try again</li>';
+  }
+}
+
+document.getElementById("place-search-btn").addEventListener("click", searchPlaces);
+
+// Enter in the search box searches instead of submitting the hangout form
+document.getElementById("place-search").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    searchPlaces();
+  }
+});
+
+document.getElementById("place-results").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-place]");
+  if (!btn) return;
+  const place = placeResults[Number(btn.dataset.place)];
+  if (!place) return;
+
+  const textarea = document.getElementById("hangout-places");
+  const current = textarea.value.trim();
+  textarea.value = current ? `${current}\n${place.display_name}` : place.display_name;
+  document.getElementById("place-results").innerHTML = "";
+  document.getElementById("place-search").value = "";
+});
