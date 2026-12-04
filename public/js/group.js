@@ -67,6 +67,9 @@ async function loadRealMembers() {
     document
       .querySelectorAll(".organizer-only")
       .forEach((el) => (el.hidden = !canOrganize));
+    document
+      .querySelectorAll(".owner-only")
+      .forEach((el) => (el.hidden = myRole !== "owner"));
 
     // Sync real users into MOCK.users (object keyed by ID) so personHtml() / userName() work everywhere
     group.members = (data.members || []).map((m) => {
@@ -179,6 +182,69 @@ document.getElementById("copy-code").addEventListener("click", () => {
 document
   .querySelectorAll(".organizer-only")
   .forEach((el) => (el.hidden = !canOrganize));
+document
+  .querySelectorAll(".owner-only")
+  .forEach((el) => (el.hidden = myRole !== "owner"));
+
+// ---------- Edit / delete group (owner only) ----------
+function showGroupHeader() {
+  document.title = `${group.name} · Hangout Planner`;
+  document.getElementById("group-name").textContent = group.name;
+  document.getElementById("group-desc").textContent = group.description || "";
+}
+
+document.getElementById("edit-group-btn").addEventListener("click", () => {
+  document.getElementById("edit-group-name").value = group.name || "";
+  document.getElementById("edit-group-desc").value = group.description || "";
+  openModal("edit-group-modal");
+});
+
+document.getElementById("edit-group-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = document.getElementById("edit-group-name").value.trim();
+  const description = document.getElementById("edit-group-desc").value.trim();
+  const token = localStorage.getItem("token");
+  if (!name || !token) return;
+
+  try {
+    const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ name, description }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Failed to update group");
+
+    group.name = data.data.name;
+    group.description = data.data.description || "";
+    showGroupHeader();
+    closeModal("edit-group-modal");
+    showToast("Group updated");
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+document.getElementById("delete-group-btn").addEventListener("click", async () => {
+  const token = localStorage.getItem("token");
+  if (!token) return;
+  if (!confirm(`Delete "${group.name}"? This removes its hangouts, tasks and expenses for everyone.`)) return;
+
+  try {
+    const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Failed to delete group");
+    location.href = "groups.html";
+  } catch (err) {
+    showToast(err.message);
+  }
+});
 
 // ---------- Tabs ----------
 document.querySelectorAll(".tab").forEach((tab) => {
@@ -875,16 +941,59 @@ function renderMembers() {
   document.getElementById("member-list").innerHTML = group.members
     .map((m) => {
       // Owners can change other people's roles; everyone else just sees a badge
-      const control =
-        myRole === "owner" && m.user !== me
-          ? `<select data-member="${m.user}" style="width:auto">
+      let control = roleBadge(m.role);
+      if (myRole === "owner" && m.user !== me) {
+        control = `<span>
+             <select data-member="${m.user}" style="width:auto">
                ${["organizer", "member"].map((r) => `<option ${r === m.role ? "selected" : ""}>${r}</option>`).join("")}
-             </select>`
-          : roleBadge(m.role);
+             </select>
+             <button class="btn btn-sm" data-remove="${m.user}">Remove</button>
+           </span>`;
+      } else if (m.user === me && myRole !== "owner") {
+        control = `<span>${roleBadge(m.role)} <button class="btn btn-sm" data-leave>Leave group</button></span>`;
+      }
       return `<li>${personHtml(m.user)}${control}</li>`;
     })
     .join("");
 }
+
+// Owner removes (kicks) a member, or a member leaves the group
+document.getElementById("member-list").addEventListener("click", async (e) => {
+  const removeBtn = e.target.closest("[data-remove]");
+  const leaveBtn = e.target.closest("[data-leave]");
+  if (!removeBtn && !leaveBtn) return;
+
+  const token = localStorage.getItem("token");
+  if (!token) return;
+
+  const userId = removeBtn ? removeBtn.dataset.remove : me;
+  const question = removeBtn
+    ? `Remove ${userName(userId)} from this group?`
+    : "Leave this group?";
+  if (!confirm(question)) return;
+
+  const url = removeBtn
+    ? `/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(userId)}`
+    : `/api/groups/${encodeURIComponent(groupId)}/leave`;
+
+  try {
+    const res = await fetch(url, {
+      method: removeBtn ? "DELETE" : "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Request failed");
+
+    if (leaveBtn) {
+      location.href = "groups.html";
+      return;
+    }
+    showToast(`${userName(userId)} was removed`);
+    await loadRealMembers();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
 
 document.getElementById("member-list").addEventListener("change", async (e) => {
   const select = e.target;
@@ -1030,3 +1139,63 @@ document
       btn.textContent = "Generate Itinerary";
     }
   });
+
+// ---------- Real-time updates (Socket.IO, same idea as Lab 08) ----------
+// The server emits an event to this group's room whenever someone changes the
+// votes, tasks, expenses, members or the group itself (see src/socket.js).
+// We re-fetch that part, so every open page updates without a refresh.
+(function connectRealtime() {
+  if (typeof io === "undefined" || !localStorage.getItem("token")) return;
+
+  const socket = io();
+
+  // "connect" also fires after a reconnect, so we re-join the room every time
+  socket.on("connect", () => {
+    socket.emit("group:join", groupId);
+  });
+
+  socket.on("votes:updated", () => loadRealIdeas());
+
+  socket.on("plan:finalized", () => {
+    loadRealIdeas();
+    showToast("A plan was finalized");
+  });
+
+  socket.on("tasks:updated", () => loadRealTasks());
+
+  socket.on("expenses:updated", () => loadRealExpenses());
+
+  // Someone joined, or the owner changed a role (maybe ours), so re-render
+  // the parts that depend on what we're allowed to do
+  socket.on("members:updated", async () => {
+    await loadRealMembers();
+    renderHangouts();
+    renderTasks();
+    renderExpenses();
+  });
+
+  // Someone left or was removed. If it was us, we can't see this group anymore.
+  socket.on("members:removed", async ({ userId } = {}) => {
+    if (String(userId) === String(me)) {
+      showToast("You are no longer in this group");
+      setTimeout(() => (location.href = "groups.html"), 1500);
+      return;
+    }
+    await loadRealMembers();
+    renderHangouts();
+    renderTasks();
+    renderExpenses();
+  });
+
+  socket.on("group:updated", (updated) => {
+    if (!updated) return;
+    group.name = updated.name || group.name;
+    group.description = updated.description || "";
+    showGroupHeader();
+  });
+
+  socket.on("group:deleted", () => {
+    showToast("This group was deleted");
+    setTimeout(() => (location.href = "groups.html"), 1500);
+  });
+})();
