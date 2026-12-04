@@ -1,5 +1,8 @@
 const mongoose = require('mongoose');
 const Group = require('../models/Group');
+const Idea = require('../models/Idea');
+const Task = require('../models/Task');
+const Expense = require('../models/Expense');
 const { emitToGroup } = require('../socket');
 
 require('../models/User');
@@ -88,6 +91,13 @@ async function deleteGroup(req, res) {
   if (!group) {
     return res.status(404).json({ success: false, error: 'Group not found' });
   }
+
+  // Also delete the group's hangout ideas, tasks and expenses so nothing is left behind
+  await Promise.all([
+    Idea.deleteMany({ group: group._id }),
+    Task.deleteMany({ group: group._id }),
+    Expense.deleteMany({ group: group._id }),
+  ]);
 
   emitToGroup(group._id.toString(), 'group:deleted', { id: group._id });
 

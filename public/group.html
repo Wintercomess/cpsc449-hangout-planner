@@ -22,6 +22,11 @@
       <div>
         <h1 id="group-name"></h1>
         <p class="muted" id="group-desc"></p>
+        <!-- Only the owner can edit or delete the group -->
+        <div class="owner-only" hidden style="margin-top:8px">
+          <button class="btn btn-sm" id="edit-group-btn">Edit group</button>
+          <button class="btn btn-sm" id="delete-group-btn" style="color:var(--danger)">Delete group</button>
+        </div>
       </div>
       <div class="card" style="padding:12px 16px;text-align:center">
         <div class="muted small">Invite code</div>
@@ -126,6 +131,25 @@
     </section>
   </main>
 
+  <!-- Edit group (owner only) -->
+  <div class="modal-backdrop" id="edit-group-modal" hidden>
+    <form class="card modal" id="edit-group-form">
+      <div class="card-header">
+        <h2>Edit group</h2>
+        <button type="button" class="btn-link" data-close="edit-group-modal">✕</button>
+      </div>
+      <div class="field">
+        <label for="edit-group-name">Group name</label>
+        <input id="edit-group-name" maxlength="100" required>
+      </div>
+      <div class="field">
+        <label for="edit-group-desc">Description <span class="muted">(optional)</span></label>
+        <textarea id="edit-group-desc" rows="3" maxlength="500"></textarea>
+      </div>
+      <button class="btn btn-primary btn-block" style="margin-top:16px">Save</button>
+    </form>
+  </div>
+
   <!-- New hangout (organizers and owners) -->
   <div class="modal-backdrop" id="hangout-modal" hidden>
     <form class="card modal" id="hangout-form">
@@ -149,6 +173,7 @@
     </form>
   </div>
 
+  <script src="/socket.io/socket.io.js"></script>
   <script src="js/mock-data.js"></script>
   <script src="js/common.js"></script>
   <script src="js/group.js"></script>
