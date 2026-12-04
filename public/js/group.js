@@ -1,17 +1,31 @@
-// Group detail page. Everything here edits the in-memory MOCK data only;
-// refreshing the page resets it. Later, each handler becomes an API call.
+const token = localStorage.getItem("token");
+const savedUser = getCurrentUser();
+if (!token || !savedUser) {
+  location.href = "index.html";
+}
 
-const savedUser = JSON.parse(localStorage.getItem("user") || "null");
-let me =
-  savedUser?._id || savedUser?.id || savedUser?.userId || MOCK.currentUser._id;
-const groupId =
-  new URLSearchParams(location.search).get("id") || MOCK.groups[0]._id;
-const group = MOCK.groups.find((g) => g._id === groupId) || MOCK.groups[0];
-let myRole = group.members.find((m) => m.user === me)?.role || "member";
-let canOrganize = ["owner", "organizer"].includes(myRole);
+let me = String(savedUser?._id || savedUser?.id || savedUser?.userId || "");
+const groupId = new URLSearchParams(location.search).get("id");
+if (!groupId) {
+  location.href = "groups.html";
+}
+
+const group = {
+  _id: groupId,
+  name: "",
+  description: "",
+  inviteCode: "",
+  members: [],
+  hangouts: [],
+  tasks: [],
+  expenses: [],
+};
+
+let myRole = "member";
+let canOrganize = false;
 
 // ---------- Header ----------
-// Load real group details from MongoDB if logged in
+// Load group details from MongoDB
 (async function loadRealGroup() {
   const token = localStorage.getItem("token");
   if (!token || !groupId) return;
@@ -20,7 +34,18 @@ let canOrganize = ["owner", "organizer"].includes(myRole);
     const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
-    if (!res.ok) return;
+
+    if (res.status === 401) {
+      localStorage.removeItem("token");
+      localStorage.removeItem("user");
+      location.href = "index.html";
+      return;
+    }
+
+    if (!res.ok) {
+      showToast("Failed to load group");
+      return;
+    }
 
     const payload = await res.json();
     const realGroup = payload.data || payload.group || payload;
@@ -44,7 +69,8 @@ let canOrganize = ["owner", "organizer"].includes(myRole);
     await loadRealExpenses();
     await loadRealIdeas();
   } catch (err) {
-    console.warn("Could not load group from API, using mock:", err);
+    console.error("Could not load group from API:", err);
+    showToast("Could not load group");
   }
 })();
 
@@ -71,20 +97,18 @@ async function loadRealMembers() {
       .querySelectorAll(".owner-only")
       .forEach((el) => (el.hidden = myRole !== "owner"));
 
-    // Sync real users into MOCK.users (object keyed by ID) so personHtml() / userName() work everywhere
+    // Sync real users into USERS_CACHE so personHtml() / userName() work everywhere
     group.members = (data.members || []).map((m) => {
       const u =
         typeof m.user === "object" && m.user
           ? m.user
           : { _id: m.user, name: "Member" };
       const uid = String(u._id);
-      if (typeof MOCK !== "undefined" && MOCK.users) {
-        MOCK.users[uid] = {
-          _id: uid,
-          name: u.name || u.email || "Member",
-          email: u.email || "",
-        };
-      }
+      USERS_CACHE[uid] = {
+        _id: uid,
+        name: u.name || u.email || "Member",
+        email: u.email || "",
+      };
       return { user: uid, role: m.role };
     });
 
@@ -131,10 +155,11 @@ async function loadRealTasks() {
 }
 
 function normalizeExpense(e) {
-  const payer = e.paidBy && typeof e.paidBy === 'object' ? e.paidBy._id : e.paidBy;
+  const payer =
+    e.paidBy && typeof e.paidBy === "object" ? e.paidBy._id : e.paidBy;
   return {
     _id: String(e._id),
-    description: e.title || e.description || '',
+    description: e.title || e.description || "",
     amount: Number(e.amount) || 0,
     paidBy: payer ? String(payer) : me,
     splitAmong: group.members.map((m) => m.user),
@@ -142,24 +167,27 @@ function normalizeExpense(e) {
 }
 
 function renderExpensePayerOptions() {
-  const select = document.getElementById('expense-payer');
+  const select = document.getElementById("expense-payer");
   if (!select) return;
   select.innerHTML = group.members
     .map(
       (m) =>
-        `<option value="${m.user}" ${m.user === me ? 'selected' : ''}>Paid by ${escapeHtml(userName(m.user))}</option>`
+        `<option value="${m.user}" ${m.user === me ? "selected" : ""}>Paid by ${escapeHtml(userName(m.user))}</option>`,
     )
-    .join('');
+    .join("");
 }
 
 async function loadRealExpenses() {
-  const token = localStorage.getItem('token');
+  const token = localStorage.getItem("token");
   if (!token || !groupId) return;
 
   try {
-    const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}/expenses`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const res = await fetch(
+      `/api/groups/${encodeURIComponent(groupId)}/expenses`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+      },
+    );
     if (!res.ok) return;
 
     const payload = await res.json();
@@ -167,7 +195,7 @@ async function loadRealExpenses() {
     group.expenses = list.map(normalizeExpense);
     renderExpenses();
   } catch (err) {
-    console.warn('Could not load expenses from API:', err);
+    console.warn("Could not load expenses from API:", err);
   }
 }
 
@@ -199,52 +227,61 @@ document.getElementById("edit-group-btn").addEventListener("click", () => {
   openModal("edit-group-modal");
 });
 
-document.getElementById("edit-group-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const name = document.getElementById("edit-group-name").value.trim();
-  const description = document.getElementById("edit-group-desc").value.trim();
-  const token = localStorage.getItem("token");
-  if (!name || !token) return;
+document
+  .getElementById("edit-group-form")
+  .addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = document.getElementById("edit-group-name").value.trim();
+    const description = document.getElementById("edit-group-desc").value.trim();
+    const token = localStorage.getItem("token");
+    if (!name || !token) return;
 
-  try {
-    const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}`, {
-      method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ name, description }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Failed to update group");
+    try {
+      const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ name, description }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to update group");
 
-    group.name = data.data.name;
-    group.description = data.data.description || "";
-    showGroupHeader();
-    closeModal("edit-group-modal");
-    showToast("Group updated");
-  } catch (err) {
-    showToast(err.message);
-  }
-});
+      group.name = data.data.name;
+      group.description = data.data.description || "";
+      showGroupHeader();
+      closeModal("edit-group-modal");
+      showToast("Group updated");
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
 
-document.getElementById("delete-group-btn").addEventListener("click", async () => {
-  const token = localStorage.getItem("token");
-  if (!token) return;
-  if (!confirm(`Delete "${group.name}"? This removes its hangouts, tasks and expenses for everyone.`)) return;
+document
+  .getElementById("delete-group-btn")
+  .addEventListener("click", async () => {
+    const token = localStorage.getItem("token");
+    if (!token) return;
+    if (
+      !confirm(
+        `Delete "${group.name}"? This removes its hangouts, tasks and expenses for everyone.`,
+      )
+    )
+      return;
 
-  try {
-    const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}`, {
-      method: "DELETE",
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Failed to delete group");
-    location.href = "groups.html";
-  } catch (err) {
-    showToast(err.message);
-  }
-});
+    try {
+      const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to delete group");
+      location.href = "groups.html";
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
 
 // ---------- Tabs ----------
 document.querySelectorAll(".tab").forEach((tab) => {
@@ -287,7 +324,9 @@ function syncIdeasToHangouts(ideas) {
 
   group.hangouts = Array.from(byTitle.entries()).map(([title, list]) => {
     const dateOptions = list.filter((i) => i.category === "date").map(mapIdea);
-    const placeOptions = list.filter((i) => i.category === "location").map(mapIdea);
+    const placeOptions = list
+      .filter((i) => i.category === "location")
+      .map(mapIdea);
 
     const finalizedDate = dateOptions.find((o) => o.isFinalized);
     const finalizedPlace = placeOptions.find((o) => o.isFinalized);
@@ -310,9 +349,12 @@ async function loadRealIdeas() {
   if (!token || !groupId) return;
 
   try {
-    const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}/ideas`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const res = await fetch(
+      `/api/groups/${encodeURIComponent(groupId)}/ideas`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+      },
+    );
     if (!res.ok) return;
 
     const payload = await res.json();
@@ -384,7 +426,9 @@ document.getElementById("hangout-list").addEventListener("click", async (e) => {
   if (option) {
     if (!token) {
       const h = group.hangouts.find((x) => x._id === option.dataset.hangout);
-      const o = h[option.dataset.kind].find((x) => x._id === option.dataset.option);
+      const o = h[option.dataset.kind].find(
+        (x) => x._id === option.dataset.option,
+      );
       o.votes = o.votes.includes(me)
         ? o.votes.filter((v) => v !== me)
         : [...o.votes, me];
@@ -393,14 +437,17 @@ document.getElementById("hangout-list").addEventListener("click", async (e) => {
     }
 
     try {
-      const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}/vote`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+      const res = await fetch(
+        `/api/groups/${encodeURIComponent(groupId)}/vote`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ ideaId: option.dataset.option }),
         },
-        body: JSON.stringify({ ideaId: option.dataset.option }),
-      });
+      );
       const payload = await res.json();
       if (!res.ok) throw new Error(payload.error || "Failed to cast vote");
 
@@ -412,7 +459,7 @@ document.getElementById("hangout-list").addEventListener("click", async (e) => {
     return;
   }
 
-const finalize = e.target.closest("[data-finalize]");
+  const finalize = e.target.closest("[data-finalize]");
   if (finalize) {
     if (!token) {
       const h = group.hangouts.find((x) => x._id === finalize.dataset.finalize);
@@ -426,14 +473,17 @@ const finalize = e.target.closest("[data-finalize]");
 
     try {
       const hangoutTitle = decodeURIComponent(finalize.dataset.finalize);
-      const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}/finalize`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+      const res = await fetch(
+        `/api/groups/${encodeURIComponent(groupId)}/finalize`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ hangoutTitle }),
         },
-        body: JSON.stringify({ hangoutTitle }),
-      });
+      );
       const payload = await res.json();
       if (!res.ok) throw new Error(payload.error || "Failed to finalize plan");
 
@@ -445,68 +495,78 @@ const finalize = e.target.closest("[data-finalize]");
   }
 });
 
-document.getElementById("hangout-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const parseLines = (id) =>
-    document
-      .getElementById(id)
-      .value.split("\n")
-      .map((s) => s.trim())
-      .filter(Boolean);
+document
+  .getElementById("hangout-form")
+  .addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const parseLines = (id) =>
+      document
+        .getElementById(id)
+        .value.split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean);
 
-  const hangoutTitle =
-    document.getElementById("hangout-title").value.trim() || "Group Plan";
-  const dates = parseLines("hangout-dates");
-  const places = parseLines("hangout-places");
-  const token = localStorage.getItem("token");
+    const hangoutTitle =
+      document.getElementById("hangout-title").value.trim() || "Group Plan";
+    const dates = parseLines("hangout-dates");
+    const places = parseLines("hangout-places");
+    const token = localStorage.getItem("token");
 
-  if (!token) {
-    group.hangouts.unshift({
-      _id: "h" + Date.now(),
-      title: hangoutTitle,
-      status: "voting",
-      dateOptions: dates.map((label, i) => ({ _id: `d${Date.now()}${i}`, label, votes: [] })),
-      placeOptions: places.map((label, i) => ({ _id: `p${Date.now()}${i}`, label, votes: [] })),
-    });
-    e.target.reset();
-    closeModal("hangout-modal");
-    renderHangouts();
-    return;
-  }
+    if (!token) {
+      group.hangouts.unshift({
+        _id: "h" + Date.now(),
+        title: hangoutTitle,
+        status: "voting",
+        dateOptions: dates.map((label, i) => ({
+          _id: `d${Date.now()}${i}`,
+          label,
+          votes: [],
+        })),
+        placeOptions: places.map((label, i) => ({
+          _id: `p${Date.now()}${i}`,
+          label,
+          votes: [],
+        })),
+      });
+      e.target.reset();
+      closeModal("hangout-modal");
+      renderHangouts();
+      return;
+    }
 
-  const requests = [
-    ...dates.map((value) => ({ hangoutTitle, category: "date", value })),
-    ...places.map((value) => ({ hangoutTitle, category: "location", value })),
-  ];
-  if (!requests.length) return;
+    const requests = [
+      ...dates.map((value) => ({ hangoutTitle, category: "date", value })),
+      ...places.map((value) => ({ hangoutTitle, category: "location", value })),
+    ];
+    if (!requests.length) return;
 
-  try {
-    await Promise.all(
-      requests.map((body) =>
-        fetch(`/api/groups/${encodeURIComponent(groupId)}/ideas`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify(body),
-        }).then(async (res) => {
-          if (!res.ok) {
-            const err = await res.json().catch(() => ({}));
-            throw new Error(err.error || "Failed to add option");
-          }
-        }),
-      ),
-    );
+    try {
+      await Promise.all(
+        requests.map((body) =>
+          fetch(`/api/groups/${encodeURIComponent(groupId)}/ideas`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify(body),
+          }).then(async (res) => {
+            if (!res.ok) {
+              const err = await res.json().catch(() => ({}));
+              throw new Error(err.error || "Failed to add option");
+            }
+          }),
+        ),
+      );
 
-    e.target.reset();
-    closeModal("hangout-modal");
-    await loadRealIdeas();
-    showToast("Voting options added");
-  } catch (err) {
-    showToast(err.message);
-  }
-});
+      e.target.reset();
+      closeModal("hangout-modal");
+      await loadRealIdeas();
+      showToast("Voting options added");
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
 
 // ---------- Tasks ----------
 // Owners/organizers assign tasks to anyone and set their order;
@@ -814,36 +874,36 @@ function calculateSettlements(balances) {
 }
 
 function renderExpenses() {
-  const list = document.getElementById('expense-list');
+  const list = document.getElementById("expense-list");
   list.innerHTML = group.expenses.length
     ? group.expenses
         .map((exp) => {
           const deleteBtn = canOrganize
             ? `<button type="button" class="btn-ghost small" data-delete-expense="${exp._id}" title="Delete expense">✕</button>`
-            : '';
+            : "";
           return `
           <li>
             <span>${escapeHtml(exp.description)}<br><span class="muted small">Paid by ${escapeHtml(userName(exp.paidBy))}</span></span>
             <span><strong>${money(exp.amount)}</strong>${deleteBtn}</span>
           </li>`;
         })
-        .join('')
+        .join("")
     : '<li class="empty">No expenses yet.</li>';
 
   const balances = computeBalances();
   const balanceItems = Object.entries(balances)
     .map(([id, amt]) => {
       const cls =
-        amt > 0.005 ? 'balance-pos' : amt < -0.005 ? 'balance-neg' : 'muted';
+        amt > 0.005 ? "balance-pos" : amt < -0.005 ? "balance-neg" : "muted";
       const text =
         amt > 0.005
           ? `gets ${money(amt)}`
           : amt < -0.005
             ? `owes ${money(-amt)}`
-            : 'settled';
+            : "settled";
       return `<li>${personHtml(id)}<span class="small ${cls}">${text}</span></li>`;
     })
-    .join('');
+    .join("");
 
   const transfers = calculateSettlements(balances);
   const settlementItems = transfers.length
@@ -853,18 +913,19 @@ function renderExpenses() {
           (t) =>
             `<li class="small"><span><strong>${escapeHtml(userName(t.from))}</strong> pays <strong>${escapeHtml(userName(t.to))}</strong></span><strong>${money(t.amount)}</strong></li>`,
         )
-        .join('')
-    : '';
+        .join("")
+    : "";
 
-  document.getElementById('balance-list').innerHTML = balanceItems + settlementItems;
+  document.getElementById("balance-list").innerHTML =
+    balanceItems + settlementItems;
 }
 
-document.getElementById('expense-list').addEventListener('click', async (e) => {
-  const del = e.target.closest('[data-delete-expense]');
+document.getElementById("expense-list").addEventListener("click", async (e) => {
+  const del = e.target.closest("[data-delete-expense]");
   if (!del) return;
 
   const expenseId = del.dataset.deleteExpense;
-  const token = localStorage.getItem('token');
+  const token = localStorage.getItem("token");
 
   if (!token) {
     group.expenses = group.expenses.filter((x) => x._id !== expenseId);
@@ -876,63 +937,68 @@ document.getElementById('expense-list').addEventListener('click', async (e) => {
     const res = await fetch(
       `/api/groups/${encodeURIComponent(groupId)}/expenses/${encodeURIComponent(expenseId)}`,
       {
-        method: 'DELETE',
+        method: "DELETE",
         headers: { Authorization: `Bearer ${token}` },
-      }
+      },
     );
     const payload = await res.json();
-    if (!res.ok) throw new Error(payload.error || 'Failed to delete expense');
+    if (!res.ok) throw new Error(payload.error || "Failed to delete expense");
 
     group.expenses = group.expenses.filter((x) => x._id !== expenseId);
     renderExpenses();
-    showToast('Expense deleted');
+    showToast("Expense deleted");
   } catch (err) {
     showToast(err.message);
   }
 });
 
-document.getElementById('expense-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const title = document.getElementById('expense-desc').value.trim();
-  const amount = parseFloat(document.getElementById('expense-amount').value);
-  const paidBy = document.getElementById('expense-payer').value;
-  if (!title || Number.isNaN(amount) || amount < 0) return;
+document
+  .getElementById("expense-form")
+  .addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const title = document.getElementById("expense-desc").value.trim();
+    const amount = parseFloat(document.getElementById("expense-amount").value);
+    const paidBy = document.getElementById("expense-payer").value;
+    if (!title || Number.isNaN(amount) || amount < 0) return;
 
-  const token = localStorage.getItem('token');
-  if (!token) {
-    group.expenses.push({
-      _id: 'e' + Date.now(),
-      description: title,
-      amount,
-      paidBy,
-      splitAmong: group.members.map((m) => m.user),
-    });
-    e.target.reset();
-    document.getElementById('expense-payer').value = me;
-    renderExpenses();
-    return;
-  }
+    const token = localStorage.getItem("token");
+    if (!token) {
+      group.expenses.push({
+        _id: "e" + Date.now(),
+        description: title,
+        amount,
+        paidBy,
+        splitAmong: group.members.map((m) => m.user),
+      });
+      e.target.reset();
+      document.getElementById("expense-payer").value = me;
+      renderExpenses();
+      return;
+    }
 
-  try {
-    const res = await fetch(`/api/groups/${encodeURIComponent(groupId)}/expenses`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ title, amount, paidBy }),
-    });
-    const payload = await res.json();
-    if (!res.ok) throw new Error(payload.error || 'Failed to add expense');
+    try {
+      const res = await fetch(
+        `/api/groups/${encodeURIComponent(groupId)}/expenses`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ title, amount, paidBy }),
+        },
+      );
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload.error || "Failed to add expense");
 
-    group.expenses.unshift(normalizeExpense(payload.data));
-    e.target.reset();
-    document.getElementById('expense-payer').value = me;
-    renderExpenses();
-  } catch (err) {
-    showToast(err.message);
-  }
-});
+      group.expenses.unshift(normalizeExpense(payload.data));
+      e.target.reset();
+      document.getElementById("expense-payer").value = me;
+      renderExpenses();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
 
 // ---------- Members ----------
 function renderMembers() {
@@ -1067,6 +1133,33 @@ function renderItinerary(itinerary) {
 }
 
 // ---------- AI Itinerary ----------
+function renderItinerary(itinerary) {
+  const output = document.getElementById("itinerary-output");
+  if (!output || !itinerary) return;
+
+  const scheduleHtml = (itinerary.schedule || [])
+    .map(
+      (item) => `
+        <li>
+          <strong>${escapeHtml(item.time)}</strong> — ${escapeHtml(item.activity)}
+          ${item.location ? `<span class="muted small">(${escapeHtml(item.location)})</span>` : ""}
+          ${item.notes ? `<div class="muted small">${escapeHtml(item.notes)}</div>` : ""}
+        </li>`,
+    )
+    .join("");
+
+  const tipsHtml = (itinerary.tips || [])
+    .map((tip) => `<li>${escapeHtml(tip)}</li>`)
+    .join("");
+
+  output.innerHTML = `
+    <h4>${escapeHtml(itinerary.title || "Group Itinerary")}</h4>
+    ${itinerary.summary ? `<p>${escapeHtml(itinerary.summary)}</p>` : ""}
+    <ul>${scheduleHtml}</ul>
+    ${tipsHtml ? `<h5>Tips</h5><ul>${tipsHtml}</ul>` : ""}
+  `;
+}
+
 document
   .getElementById("itinerary-form")
   ?.addEventListener("submit", async (e) => {
@@ -1079,7 +1172,7 @@ document
       .value.trim();
     const date = document.getElementById("itin-date").value.trim();
     const preferences = document.getElementById("itin-prefs").value.trim();
-    const token = localStorage.getItem("token"); // adjust key if your auth uses a different name
+    const token = localStorage.getItem("token");
 
     btn.disabled = true;
     btn.textContent = "Generating...";
@@ -1104,33 +1197,13 @@ document
       );
 
       const data = await res.json();
-      if (!res.ok)
+      if (!res.ok) {
         throw new Error(
           data.error || data.message || "Failed to generate itinerary",
         );
+      }
 
-      const { itinerary } = data;
-      const scheduleHtml = (itinerary.schedule || [])
-        .map(
-          (item) => `
-        <li>
-          <strong>${escapeHtml(item.time)}</strong> — ${escapeHtml(item.activity)}
-          <span class="muted small">(${escapeHtml(item.location)})</span>
-          ${item.notes ? `<div class="muted small">${escapeHtml(item.notes)}</div>` : ""}
-        </li>`,
-        )
-        .join("");
-
-      const tipsHtml = (itinerary.tips || [])
-        .map((tip) => `<li>${escapeHtml(tip)}</li>`)
-        .join("");
-
-      output.innerHTML = `
-      <h4>${escapeHtml(itinerary.title)}</h4>
-      <p>${escapeHtml(itinerary.summary)}</p>
-      <ul>${scheduleHtml}</ul>
-      ${tipsHtml ? `<h5>Tips</h5><ul>${tipsHtml}</ul>` : ""}
-    `;
+      renderItinerary(data.itinerary || data.data || data);
       showToast("Itinerary generated");
     } catch (err) {
       output.innerHTML = `<p style="color:red">${escapeHtml(err.message)}</p>`;
