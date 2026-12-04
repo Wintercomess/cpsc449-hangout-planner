@@ -65,26 +65,21 @@
     </form>
   </div>
 
-  <script src="js/mock-data.js"></script>
   <script src="js/common.js"></script>
   <script>
     const token = localStorage.getItem('token');
-    const savedUser = JSON.parse(localStorage.getItem('user') || 'null');
-    const me = savedUser?._id || savedUser?.id || savedUser?.userId || MOCK.currentUser._id;
+    const savedUser = getCurrentUser();
 
-    // Show real logged-in name in navbar and clear session on sign out
-    if (savedUser?.name) {
-      document.getElementById('nav-user-name').textContent = savedUser.name;
+    if (!token || !savedUser) {
+      location.href = 'index.html';
     }
-    document.querySelector('.nav-user a[href="index.html"]')?.addEventListener('click', () => {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
-    });
+
+    const me = String(savedUser?._id || savedUser?.id || savedUser?.userId || '');
 
     function getMyRole(group) {
       const member = (group.members || []).find((m) => {
         const uid = typeof m.user === 'object' ? m.user?._id : m.user;
-        return String(uid) === String(me);
+        return String(uid) === me;
       });
       return member?.role || 'member';
     }
@@ -118,17 +113,13 @@
     }
 
     async function loadGroups() {
-      if (!token) {
-        renderGroups(MOCK.groups);
-        return;
-      }
-
       try {
         const res = await fetch('/api/groups', {
           headers: { Authorization: `Bearer ${token}` },
         });
         if (res.status === 401) {
           localStorage.removeItem('token');
+          localStorage.removeItem('user');
           location.href = 'index.html';
           return;
         }
@@ -136,8 +127,8 @@
         const groups = Array.isArray(payload) ? payload : payload.data || payload.groups || [];
         renderGroups(groups);
       } catch (err) {
-        console.warn('Could not load groups from API, falling back to mock:', err);
-        renderGroups(MOCK.groups);
+        console.error('Could not load groups:', err);
+        showToast('Failed to load groups');
       }
     }
 
@@ -146,24 +137,6 @@
       e.preventDefault();
       const name = document.getElementById('group-name').value.trim();
       const description = document.getElementById('group-desc').value.trim();
-
-      if (!token) {
-        MOCK.groups.push({
-          _id: 'g' + Date.now(),
-          name,
-          description,
-          inviteCode: 'NEW00000',
-          members: [{ user: me, role: 'owner' }],
-          hangouts: [],
-          tasks: [],
-          expenses: [],
-        });
-        e.target.reset();
-        closeModal('create-modal');
-        renderGroups(MOCK.groups);
-        showToast('Group created (mock — not saved)');
-        return;
-      }
 
       try {
         const res = await fetch('/api/groups', {
@@ -190,13 +163,6 @@
     document.getElementById('join-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const inviteCode = document.getElementById('invite-code').value.trim().toUpperCase();
-
-      if (!token) {
-        e.target.reset();
-        closeModal('join-modal');
-        showToast('Join request sent (mock)');
-        return;
-      }
 
       try {
         const res = await fetch('/api/groups/join', {

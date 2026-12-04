@@ -1,13 +1,24 @@
-// Small helpers shared by every page of the mockup.
+// Shared helpers for all pages.
+
+const USERS_CACHE = {};
+
+function getCurrentUser() {
+  try {
+    return JSON.parse(localStorage.getItem('user') || 'null');
+  } catch {
+    return null;
+  }
+}
 
 function userName(id) {
-  const user = MOCK.users[id];
+  const user = USERS_CACHE[String(id)];
   return user ? user.name : 'Unknown';
 }
 
 function initials(name) {
-  return name
-    .split(' ')
+  return (name || '?')
+    .trim()
+    .split(/\s+/)
     .map((part) => part[0])
     .join('')
     .slice(0, 2)
@@ -16,7 +27,7 @@ function initials(name) {
 
 function escapeHtml(str) {
   const div = document.createElement('div');
-  div.textContent = str;
+  div.textContent = str ?? '';
   return div.innerHTML;
 }
 
@@ -30,7 +41,7 @@ function personHtml(id) {
 }
 
 function money(amount) {
-  return '$' + amount.toFixed(2);
+  return '$' + Number(amount || 0).toFixed(2);
 }
 
 let toastTimer;
@@ -63,8 +74,22 @@ document.addEventListener('click', (e) => {
   if (closer) closeModal(closer.dataset.close);
 });
 
-// Fill in the navbar user chip on pages that have one
+// Fill in the navbar user chip and wire up Sign out on every page
 document.addEventListener('DOMContentLoaded', () => {
+  const currentUser = getCurrentUser();
   const slot = document.getElementById('nav-user-name');
-  if (slot) slot.innerHTML = personHtml(MOCK.currentUser._id);
+
+  if (slot && currentUser) {
+    const uid = String(currentUser._id || currentUser.id || currentUser.userId || '');
+    const name = currentUser.name || currentUser.email || 'Account';
+    if (uid) {
+      USERS_CACHE[uid] = { _id: uid, name, email: currentUser.email || '' };
+    }
+    slot.innerHTML = `<span class="person"><span class="avatar">${initials(name)}</span>${escapeHtml(name)}</span>`;
+  }
+
+  document.querySelector('.nav-user a[href="index.html"]')?.addEventListener('click', () => {
+    localStorage.removeItem('token');
+    localStorage.removeItem('user');
+  });
 });
