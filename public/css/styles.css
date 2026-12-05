@@ -258,3 +258,24 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent-soft
   z-index: 20;
 }
 .toast[hidden] { display: none; }
+
+/* ---------- Place search + map links ---------- */
+.place-search-row { display: flex; gap: 8px; }
+.place-search-row input { flex: 1; }
+.place-results { list-style: none; margin: 6px 0 0; padding: 0; }
+.place-results button {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: none;
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  cursor: pointer;
+}
+.place-results button:hover { background: var(--accent-soft); }
+.vote-row { display: flex; align-items: center; gap: 6px; }
+.vote-row .vote-option { flex: 1; }
+.map-link { margin-top: 8px; text-decoration: none; font-size: 1.1rem; }
